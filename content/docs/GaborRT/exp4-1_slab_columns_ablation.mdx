@@ -1,5 +1,5 @@
 ---
-title: 2.5D 高斯表示初步实现
+title: 高斯柱状表示实现
 description: 基于 Gabor Fields 代码实现 2.5D 柱状（Column）高斯表示，并通过消融实验评估拟合效果。
 ---
 
@@ -1637,44 +1637,3 @@ xychart-beta
     },
   ]}
 />
-
-### 渲染参数消融
-
-观察到密度增加时出现明显黑色，考虑是 opacity 设置问题，做消融实验。
-
-
-```shell
-for op in 1.0 2.0 3.0 4.0 6.0; do
-  .venv/bin/python -m gfields.render \
-    "results/checkpoints/ablation_n24576_cam32_stable/k8_slab4/optimized_asset_pyr0" \
-    --use_columns_representation \
-    --kernel gaussian \
-    --multiple_scattering \
-    --max_depth 10 \
-    --use_perspective_cam \
-    --cam_fov 65 \
-    --cam_distance 3 \
-    --cam_count 8 \
-    --cam_elevation 75 \
-    --cam_azimuth_span 360 \
-    --cam_index 2 \
-    --cam_res_x 640 \
-    --cam_res_y 360 \
-    --spp 4 \
-    --rr_depth 2 \
-    --rr_nee_depth 64 \
-    --max_depth_primitive 256 \
-    --rr_depth_primitive 256 \
-    --max_overlaps 256 \
-    --solver_type bisection \
-    --solver_max_iterations 4 \
-    --stochastic_selection_criteria deterministic \
-    --stochastic_selection_criteria_nee deterministic \
-    --opacity_scaler "$op" \
-    --albedo 1.0 \
-    --envmap data/envmaps/qwantani_dusk_2_1k.exr \
-    --envmap_scale 1.0 \
-    --max_level 0 \
-    --output "results/renders/ablation_opacity_k8_slab4/${op}_spp4_640x360"
-done
-```

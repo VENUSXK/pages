@@ -1,0 +1,42 @@
+---
+title: 因子化高斯柱状表示思路
+description: Factorized Gaussian Column，FGC
+---
+
+考虑到单纯的柱状表示本质上是共享xz局部图案，而单个高斯的xz图案共享起来本身意义不大，因此考虑y轴的1d高斯共享xz平面的多个2d高斯，将体积场表示为多个局部横向图案与各自的轴向变化函数的乘积之和：
+
+$$
+\kappa(x,y,z)=
+\sum_{i=1}^{M}
+w_i\,\phi_i(x,z)\,q_i(y),
+$$
+
+其中 $\phi_i(x,z)$ 是由多个 2D 高斯组成的局部 XZ 图案，$q_i(y)$ 是同一组内所有 2D 高斯共享的轴向函数。
+
+$$
+\phi_i(x,z)=\sum_{j=1}^{J_i}a_{ij}\,G^{\mathrm{2D}}_{ij}(x,z),
+\qquad
+q_i(y)=\sum_{k=1}^{K_i}b_{ik}\,G^{\mathrm{1D}}_{ik}(y).
+$$
+
+$w_i$ 是第 $i$ 组的总权重，$a_{ij}$ 和 $b_{ik}$ 分别是横向和轴向的组内权重，$\sum_j a_{ij}=\sum_k b_{ik}=1$。
+
+展开后，每组对应 $J_iK_i$ 个 3D 高斯，第 $(j,k)$ 个组合的权重为 $w_i a_{ij}b_{ik}$。
+
+轴向函数使用少量 1D 高斯。沿同一条射线，每个 2D 高斯与 1D 高斯的乘积仍是射线参数上的一维高斯，因此每个组合的光学厚度可用误差函数解析积分，再对各项求和。
+
+<OssImage
+  src="experiments/20261202-fractorial_columns/8sky_atmosphere_2020_10.png"
+  darkSrc="experiments/20261202-fractorial_columns/8sky_atmosphere_2020_10_inverted.png"
+  alt="Factorized Column 表示算法示意图"
+  width={6176}
+  height={4096}
+  caption="2.5D Column 表示算法示意图。FGC 将普通柱共享的单个横向高斯扩展为由多个二维高斯组成的局部图案。"
+  processing="none"
+  priority
+/>
+
+表示预计带来的收益：
+
+- **减少参数与旋转自由度，提高存储效率**。相邻高度切片可以复用同一张局部 XZ 图案，由共享的轴向函数控制图案整体的密度变化。每组只需存储 $J_i$ 个二维高斯和 $K_i$ 个一维高斯，即可描述 $J_iK_i$ 个三维高斯组合。旋转仅保留 XZ 平面内的自由度。
+- **提高低频层的拟合效率**。薄层体积经过 XZ 低通滤波后，相邻高度切片的横向结构通常更相似，呈现近似低秩结构。FGC 通过跨高度共享横向图案，减少重复的拟合参数。
