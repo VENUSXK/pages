@@ -191,7 +191,7 @@ cd /home/jinghe/gabor_fields
 
 认为边缘变糊是因为相邻的 xz 图案实际出现在不同高度，却被迫共用同一套 y 分布，考虑把这种方法用在低秩性质更强的pyr1或者pyr2上。
 
-## 拟合pyr1
+## 拟合 pyr1 同时调整滤波强度 $sigma=3$
 
 gabor fields 工作中，体积数据经过低通滤波后，相邻高度切片的横向结构通常更相似。考虑到 FGC 更擅长表达平滑结构，用它拟合 Gabor 模型的低频层。
 
@@ -345,27 +345,14 @@ done
 | 3D Gaussian | 34,738 | 3,158 | 222 KB |
 | 3D Gaussian | 67,573 | 6,143 | 432 KB |
 
-| 表示 | 最终 PSNR | 边缘 PSNR |
-| :---: | :---: | :---: |
-| FGC 6×2 | 42.28 dB | 29.88 dB |
-| FGC 4×4 | 41.93 dB | 30.24 dB |
-| Column | 44.87 dB | 32.87 dB |
-| 3D Gaussian（1,316） | 41.61 dB | 28.06 dB |
-| 3D Gaussian（3,158） | 45.59 dB | 31.59 dB |
-| 3D Gaussian（6,143） | **48.24 dB** | **34.17 dB** |
-
-FGC 的配置按 XZ 因子数 × Y 因子数标注。6×2 使用 263 组，可训练参数占 45,236 B。4×4 使用 197 组，可训练参数占 29,156 B。FGC 的边缘 PSNR 取日志中的 top 1%。
-
-| 表示 | SSIM ↑ | SSIM Loss ↓ | L1 ↓ | Gradient L1 ↓ |
-| :---: | :---: | :---: | :---: | :---: |
-| FGC 6×2 | 0.989359 | 0.010641 | 0.002957 | 0.001454 |
-| FGC 4×4 | 0.987733 | 0.012267 | 0.003292 | 0.001497 |
-| Column | 0.992250 | 0.007750 | 0.002309 | 0.001337 |
-| 3D Gaussian（1,316） | 0.988911 | 0.011089 | 0.003001 | 0.001495 |
-| 3D Gaussian（3,158） | 0.994366 | 0.005634 | 0.001835 | 0.001273 |
-| 3D Gaussian（6,143） | **0.996384** | **0.003616** | **0.001372** | **0.001156** |
-
-两组各训练 1,000 步。6×2 的优化进度为 20 分 58 秒，benchmark 平均每步 1,164.68 ms。4×4 为 21 分 05 秒，平均每步 1,171.35 ms。
+| Representation | Final PSNR ↑ | Edge PSNR ↑ | SSIM ↑ | SSIM Loss ↓ | L1 ↓ | Gradient L1 ↓ |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| FGC 6×2 | 42.28 dB | 29.88 dB | 0.989359 | 0.010641 | 0.002957 | 0.001454 |
+| FGC 4×4 | 41.93 dB | 30.24 dB | 0.987733 | 0.012267 | 0.003292 | 0.001497 |
+| Column | 44.87 dB | 32.87 dB | 0.992250 | 0.007750 | 0.002309 | 0.001337 |
+| 3D Gaussian (1,316) | 41.61 dB | 28.06 dB | 0.988911 | 0.011089 | 0.003001 | 0.001495 |
+| 3D Gaussian (3,158) | 45.59 dB | 31.59 dB | 0.994366 | 0.005634 | 0.001835 | 0.001273 |
+| 3D Gaussian (6,143) | **48.24 dB** | **34.17 dB** | **0.996384** | **0.003616** | **0.001372** | **0.001156** |
 
 | 表示 | GPU Execution (ms) |
 | :---: | :---: |
@@ -429,4 +416,85 @@ FGC 的配置按 XZ 因子数 × Y 因子数标注。6×2 使用 263 组，可�
   afterAlt="3D Gaussian (6,143 gaussians)"
   beforeLabel={`Ground Truth\n1920×1080`}
   afterLabel={`3D Gaussian\n6,143 gaussians\n67,573 params\n1920×1080\n256 spp\nGPU 55,420 ms`}
+/>
+
+
+## 拟合 pyr1 同时调整滤波强度 $sigma=4$
+
+```shell tab="fgc训练 4x3"
+WANDB_MODE=disabled .venv/bin/python -m gfields.train \
+  --volume_grid data/thin_layer/LS_density_y100.npy \
+  --output results/checkpoints/fgc_compare/baseline/fgc_c1536_j4_k3_pyr1_xzsigma4_lr4_ref32_fixed \
+  --use_factorized_columns_representation \
+  --group_count 1536 --xz_gaussians_per_group 4 --y_gaussians_per_group 3 \
+  --fgc_xz_only_filter --fgc_xz_sigma 4 \
+  --column_slab_depth 0 \
+  --opacity_scale 10.0 \
+  --init_scale 1.0 --init_opacity 0.00006 \
+  --column_lr 4.0 --mixture_lr 0.00075 \
+  --centers_lr 0.003 --scales_lr 0.0002 \
+  --opacity_lr 0.00002 --quats_lr 0.0003 \
+  --lambda_opacity 0.0001 --lambda_scale 0.000001 \
+  --gauss_target_level 1 --gabor_target_level 0 \
+  --skip_gabor_optim --iterations_gaussian 200 \
+  --cam_count 32 --cam_res_x 800 --cam_res_y 800 \
+  --ref_spp 2048 --ref_spp_chunk 1024 --ref_kernel_spp 8 \
+  --opt_spp 1 --grad_spp 1 --opt_cam_batch 0 \
+  --checkpoint_every 20 --write_image_every 25 --log_every 10 \
+  --seed_offset 0
+```
+
+```shell tab="fgc渲染 4x3"
+.venv/bin/python -m gfields.render \
+  results/checkpoints/fgc_compare/baseline/fgc_c1536_j4_k3_pyr1_xzsigma4_lr4_ref32_fixed/optimized_asset_pyr0 \
+  --use_factorized_columns_representation \
+  --use_fgc_factor_mesh --use_fgc_mixture_sampling \
+  --kernel gaussian --multiple_scattering --stochastic_sampling --use_anyhit_sampling \
+  --max_depth 10 --rr_depth 2 --max_overlaps 256 \
+  --use_perspective_cam --cam_fov 65 --cam_distance 3 \
+  --cam_count 8 --cam_index 2 --cam_elevation 75 --cam_azimuth_span 360 \
+  --cam_res_x 1920 --cam_res_y 1080 --spp 256 \
+  --opacity_scaler 4.0 --albedo 1.0 \
+  --envmap data/envmaps/qwantani_dusk_2_1k.exr --envmap_scale 1.0 \
+  --max_level 0 \
+  --output results/renders/fgc_compare/pyr1_xzonly_sigma4/fgc_c1536_j4_k3_mesh_mixture_spp256
+```
+
+```shell tab="gaussian训练"
+WANDB_MODE=disabled .venv/bin/python -m gfields.train \
+  --volume_grid data/thin_layer/LS_density_y100.npy \
+  --output results/checkpoints/fgc_compare/baseline/gaussian_18432_pyr1_xzsigma4_lr2_ref32_fixed \
+  --gauss_count 18432 --importance_sample_means \
+  --gauss_xz_only_filter --gauss_xz_sigma 4 \
+  --gauss_target_level 1 --gabor_target_level 0 \
+  --opacity_scale 10.0 \
+  --init_scale 1.0 --init_opacity 0.00006 \
+  --global_lr_gaussian 2.0 \
+  --centers_lr 0.003 --scales_lr 0.0002 \
+  --opacity_lr 0.00002 --quats_lr 0.0003 \
+  --lambda_opacity 0.0001 --lambda_scale 0.000001 \
+  --skip_gabor_optim --iterations_gaussian 200 \
+  --densify_until 0 --relocate_until 0 \
+  --cam_count 32 --cam_res_x 800 --cam_res_y 800 \
+  --ref_spp 2048 --ref_spp_chunk 1024 --ref_kernel_spp 8 \
+  --opt_spp 1 --grad_spp 1 --opt_cam_batch 0 \
+  --checkpoint_every 20 --write_image_every 25 --log_every 10 \
+  --seed_offset 0
+```
+<ImageComparison
+  before="experiments/20261204-pyr1/LS_pyr1_xzonly_sigma4_0.png"
+  after="experiments/20261204-pyr1/fgc_c1536_j4_k3_mesh_mixture_spp256.png"
+  beforeAlt="LS pyr1 reference (XZ sigma 4)"
+  afterAlt="FGC 4×3 mesh mixture render"
+  beforeLabel={`Ground Truth\n1920×1080`}
+  afterLabel={`FGC 4×3 Mesh Mixture\n18,432 gaussians\n52,224 params\n1920×1080\n256 spp\nGPU 115,418 ms`}
+/>
+
+<ImageComparison
+  before="experiments/20261204-pyr1/LS_pyr1_xzonly_sigma4_0.png"
+  after="experiments/20261204-pyr1/gaussian_18432_uv_spp256.png"
+  beforeAlt="LS pyr1 reference (XZ sigma 4)"
+  afterAlt="3D Gaussian (18,432 gaussians)"
+  beforeLabel={`Ground Truth\n1920×1080`}
+  afterLabel={`3D Gaussian\n18,432 gaussians\n202,752 params\n1920×1080\n256 spp\nGPU 194,086 ms`}
 />

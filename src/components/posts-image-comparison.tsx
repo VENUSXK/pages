@@ -19,6 +19,7 @@ interface ImageComparisonProps {
   afterAlt?: string;
   beforeLabel?: string;
   afterLabel?: string;
+  aspectRatio?: string;
 }
 
 function ImageComparisonInner({
@@ -28,9 +29,10 @@ function ImageComparisonInner({
   afterAlt = "对比图二",
   beforeLabel = "处理前",
   afterLabel = "处理后",
+  aspectRatio,
 }: ImageComparisonProps) {
   return (
-    <div className="not-prose my-8 block aspect-video w-full overflow-hidden rounded-lg">
+    <div className="not-prose my-8 block aspect-video w-full overflow-hidden rounded-lg" style={{ aspectRatio }}>
         <ReactCompareSlider
         itemOne={
             <div className="relative h-full w-full">

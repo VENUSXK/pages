@@ -1,5 +1,5 @@
 {
-  "title": "GaborRT",
+  "title": "GaborScatter",
   "root": false,
   "defaultOpen": true,
   "pages": [
@@ -9,6 +9,7 @@
     "exp4_column_representation",
     "exp4-1_slab_columns_ablation",
     "exp5_fractorial_columns",
-    "exp5-1_factorial_columns_implementation"
+    "exp5-1_factorial_columns_implementation",
+    "exp6_gaussian_transmittance_of_GRT"
   ]
 }

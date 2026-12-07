@@ -1,0 +1,177 @@
+---
+title: 在 GRT 管线中实现透射率计算
+---
+
+## 32 步积分实现
+
+```hlsl title="rgen.slang" tab="透射率光线追踪入口"
+#if TRACE_GAUSSIAN_TRANSMITTANCE
+float TraceTau(float3 rayOrigin, float3 rayDirection, float tMin, float tMax)
+{
+  if(tMin >= tMax || assets.totalGlobalSplatCount == 0)
+    return 0.0f;
+
+  RayDesc ray;
+  ray.Origin    = rayOrigin;
+  ray.Direction = rayDirection;
+  ray.TMin      = tMin;
+  ray.TMax      = tMax;
+
+  HitPayload payload;
+  payload.tau = 0.0f;
+  payload.tauRayTMax = tMax;
+
+  traceRayAllSplatTlas(ray, rayFlags, payload, 0);
+  return payload.tau;
+}
+#endif
+
+#if TRACE_GAUSSIAN_TRANSMITTANCE
+  const float tau = TraceTau(rayOrigin, rayDirection, frameInfo.nearFar.x, frameInfo.nearFar.y);
+
+  const float T = exp(-tau);
+  image[launchID] = float4(T, T, T, 1.0f);
+  depthBuffer[launchID] = 1.0f;
+  return;
+#endif
+```
+
+
+```hlsl  title="rahit.slang" tab="32步步进透射率实现"
+#if TRACE_GAUSSIAN_TRANSMITTANCE
+  // The instanced AABB is [-1, 1]^3 in object space. Its inscribed sphere is the volume support.
+  const float3 objectOrigin = ObjectRayOrigin();
+  const float3 objectDir = ObjectRayDirection();
+  const float dirLengthSq = dot(objectDir, objectDir);
+  const float centerT = -dot(objectOrigin, objectDir) / dirLengthSq;
+  const float3 nearest = objectOrigin + centerT * objectDir;
+  const float halfChordSq = (1.0f - dot(nearest, nearest)) / dirLengthSq;
+  if(halfChordSq > 0.0f)
+  {
+    const float halfChord = sqrt(halfChordSq);
+    const float tEnter = max(RayTMin(), centerT - halfChord);
+    const float tExit = min(payload.tauRayTMax, centerT + halfChord);
+    if(tEnter < tExit)
+    {
+      const ThreedgsParticle particle = { splatSetDesc, localSplatId };
+      // The unnormalized directions preserve the original ray parameter through both transforms.
+      const float3 gaussianOrigin = mul(WorldRayOrigin() - particle.position, particle.invRotation) / particle.scale;
+      const float3 gaussianDir = mul(WorldRayDirection(), particle.invRotation) / particle.scale;
+      const float peakExtinction = frameInfo.extinctionScale * particle.color.w;
+      const int sampleCount = 32;
+      const float stepLength = (tExit - tEnter) / float(sampleCount);
+      float deltaTau = 0.0f;
+      for(int i = 0; i < sampleCount; ++i)
+      {
+        const float sampleT = tEnter + (float(i) + 0.5f) * stepLength;
+        const float3 q = gaussianOrigin + sampleT * gaussianDir;
+        deltaTau += peakExtinction * exp(-0.5f * dot(q, q)) * stepLength;
+      }
+      payload.tau += deltaTau;
+    }
+  }
+  IgnoreHit();
+  return;
+#endif
+```
+
+
+<ImageComparison
+  before="experiments/20261207-gaborScatter-1/20261207-final-render.png"
+  after="experiments/20261207-gaborScatter-1/20261207-gaussian-transmittance.png"
+  beforeAlt="GRT final render"
+  afterAlt="GRT Gaussian transmittance"
+  beforeLabel={`Final Render\n1629×1301\n53FPS`}
+  afterLabel={`Gaussian Transmittance\n1629×1301\n22FPS`}
+  aspectRatio="1629 / 1301"
+/>
+
+
+## 实现解析透射率
+
+
+```hlsl title="rahit.slang" tab="解析透射率实现"
+#if TRACE_GAUSSIAN_TRANSMITTANCE
+// Abramowitz and Stegun 7.1.26, evaluated as erfc(x) for x >= 0.
+float gaussianErfcNonnegative(float x)
+{
+  const float u = 1.0f / (1.0f + 0.3275911f * x);
+  const float polynomial = ((((1.061405429f * u - 1.453152027f) * u + 1.421413741f) * u
+                             - 0.284496736f) * u + 0.254829592f) * u;
+  return polynomial * exp(-x * x);
+}
+
+float integrateGaussianExtinction(float3 gaussianOrigin, float3 gaussianDir, float peakExtinction, float tEnter, float tExit)
+{
+  const float inverseDirLength = rsqrt(dot(gaussianDir, gaussianDir));
+  const float3 unitDir = gaussianDir * inverseDirLength;
+  const float projection = dot(gaussianOrigin, unitDir);
+  const float3 perpendicular = gaussianOrigin - projection * unitDir;
+  const float rayLength = tExit - tEnter;
+  const float zScale = 0.7071067812f / inverseDirLength;
+  const float zWidth = rayLength * zScale;
+  const float zMiddle = (tEnter + 0.5f * rayLength) * zScale + projection * 0.7071067812f;
+  const float amplitude = peakExtinction * exp(-0.5f * dot(perpendicular, perpendicular));
+
+  // Short intervals would subtract nearly equal error function values.
+  if(zWidth < 0.001f)
+    return amplitude * exp(-zMiddle * zMiddle) * rayLength;
+
+  const float zEnter = zMiddle - 0.5f * zWidth;
+  const float zExit = zMiddle + 0.5f * zWidth;
+
+  // Use erfc on the same side of zero to avoid subtracting saturated erf values in the tails.
+  float erfDifference;
+  if(zEnter >= 0.0f)
+    erfDifference = gaussianErfcNonnegative(zEnter) - gaussianErfcNonnegative(zExit);
+  else if(zExit <= 0.0f)
+    erfDifference = gaussianErfcNonnegative(-zExit) - gaussianErfcNonnegative(-zEnter);
+  else
+    erfDifference = (1.0f - gaussianErfcNonnegative(-zEnter)) + (1.0f - gaussianErfcNonnegative(zExit));
+
+  return amplitude * 1.2533141373f * inverseDirLength * max(erfDifference, 0.0f);
+}
+#endif
+```
+
+```hlsl title="rahit.slang" tab="透射率积分"
+#if TRACE_GAUSSIAN_TRANSMITTANCE
+  // The instanced AABB is [-1, 1]^3 in object space. Its inscribed sphere is the volume support.
+  const float3 objectOrigin = ObjectRayOrigin();
+  const float3 objectDir = ObjectRayDirection();
+  const float dirLengthSq = dot(objectDir, objectDir);
+  const float centerT = -dot(objectOrigin, objectDir) / dirLengthSq;
+  const float3 nearest = objectOrigin + centerT * objectDir;
+  const float halfChordSq = (1.0f - dot(nearest, nearest)) / dirLengthSq;
+  if(halfChordSq > 0.0f)
+  {
+    const float halfChord = sqrt(halfChordSq);
+    const float tEnter = max(RayTMin(), centerT - halfChord);
+    const float tExit = min(payload.tauRayTMax, centerT + halfChord);
+    if(tEnter < tExit)
+    {
+      const ThreedgsParticle particle = { splatSetDesc, localSplatId };
+      // The unnormalized directions preserve the original ray parameter through both transforms.
+      const float3 gaussianOrigin = mul(WorldRayOrigin() - particle.position, particle.invRotation) / particle.scale;
+      const float3 gaussianDir = mul(WorldRayDirection(), particle.invRotation) / particle.scale;
+      const float peakExtinction = frameInfo.extinctionScale * particle.color.w;
+      const float deltaTau = integrateGaussianExtinction(gaussianOrigin, gaussianDir, peakExtinction, tEnter, tExit);
+      payload.tau += deltaTau;
+    }
+  }
+  IgnoreHit();
+  return;
+#endif
+```
+
+
+
+<ImageComparison
+  before="experiments/20261207-gaborScatter-1/20261207-final-render-integration.png"
+  after="experiments/20261207-gaborScatter-1/20261207-gaussian-transmittance-integration.png"
+  beforeAlt="GRT final render"
+  afterAlt="GRT Gaussian transmittance"
+  beforeLabel={`Final Render\n1629×1301\n52FPS`}
+  afterLabel={`Gaussian Transmittance\n1629×1301\n32FPS`}
+  aspectRatio="1629 / 1301"
+/>
